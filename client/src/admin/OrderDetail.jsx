@@ -99,6 +99,9 @@ export default function OrderDetail({ orderId, onClose, onUpdated }) {
                 <span>{item.modelName}</span>
                 <span className="micro">{money(item.total)}</span>
                 <a href={item.design} target="_blank" rel="noreferrer">abrir arte ↗</a>
+                {item.production && (
+                  <a href={item.production} target="_blank" rel="noreferrer">arquivo p/ Corel ↗</a>
+                )}
               </div>
             </li>
           ))}

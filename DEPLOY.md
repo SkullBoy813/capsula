@@ -1,5 +1,10 @@
 # Deploy profissional da Cápsula (VPS + domínio + HTTPS)
 
+> Para o site do cliente **Universo Flag**, os preços pesquisados de domínio,
+> hospedagem e custos totais estão em
+> [`INFRA-UNIVERSO-FLAG.md`](./INFRA-UNIVERSO-FLAG.md).
+> Domínio definido: `universoflag.com.br` (troque `SEUDOMINIO.com.br` por ele).
+
 Este guia coloca o site no ar em um servidor próprio (VPS), com domínio,
 HTTPS automático, processo gerenciado (PM2), firewall e backup.
 

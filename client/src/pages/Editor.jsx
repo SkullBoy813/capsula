@@ -81,6 +81,64 @@ function layerBounds(ctx, layer) {
   return { w, h: Math.max(layer.size, lines.length * layer.size * 1.18) };
 }
 
+const ROTATE_OFFSET = 40;
+const HANDLE_HIT = 22;
+
+function getLayerHandles(ctx, layer) {
+  const bounds = layerBounds(ctx, layer);
+  const scale = layer.scale || 1;
+  const rad = ((layer.rotation || 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const hw = (bounds.w / 2) * scale;
+  const hh = (bounds.h / 2) * scale;
+  const corner = (sx, sy) => ({
+    x: layer.x + sx * hw * cos - sy * hh * sin,
+    y: layer.y + sx * hw * sin + sy * hh * cos,
+  });
+  const topMid = corner(0, -1);
+  return {
+    topMid,
+    corners: { tl: corner(-1, -1), tr: corner(1, -1), br: corner(1, 1), bl: corner(-1, 1) },
+    rotate: { x: topMid.x + sin * ROTATE_OFFSET, y: topMid.y - cos * ROTATE_OFFSET },
+  };
+}
+
+function paintSelection(ctx, layer) {
+  const {
+    topMid, corners, rotate,
+  } = getLayerHandles(ctx, layer);
+
+  ctx.save();
+  ctx.strokeStyle = '#FF4D1F';
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([8, 5]);
+  ctx.beginPath();
+  ctx.moveTo(corners.tl.x, corners.tl.y);
+  ctx.lineTo(corners.tr.x, corners.tr.y);
+  ctx.lineTo(corners.br.x, corners.br.y);
+  ctx.lineTo(corners.bl.x, corners.bl.y);
+  ctx.closePath();
+  ctx.stroke();
+
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.moveTo(topMid.x, topMid.y);
+  ctx.lineTo(rotate.x, rotate.y);
+  ctx.stroke();
+
+  const handle = (point, fill) => {
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, 10, 0, Math.PI * 2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.stroke();
+  };
+  Object.values(corners).forEach((point) => handle(point, '#FFFFFF'));
+  handle(rotate, '#FF4D1F');
+  ctx.restore();
+}
+
 function paintBg(ctx, bg) {
   if (bg.type === 'solid') {
     ctx.fillStyle = bg.color;
@@ -144,7 +202,12 @@ function paint(ctx, {
 
     if (layer.type === 'image') {
       const img = images.get(layer.src);
-      if (img) ctx.drawImage(img, -layer.w / 2, -layer.h / 2, layer.w, layer.h);
+      if (img) {
+        ctx.save();
+        ctx.scale(layer.flipX ? -1 : 1, layer.flipY ? -1 : 1);
+        ctx.drawImage(img, -layer.w / 2, -layer.h / 2, layer.w, layer.h);
+        ctx.restore();
+      }
     } else if (layer.type === 'text') {
       ctx.fillStyle = layer.color;
       ctx.textAlign = 'center';
@@ -167,19 +230,7 @@ function paint(ctx, {
 
   if (!exportMode && selectedId) {
     const layer = layers.find((item) => item.id === selectedId);
-    if (layer && !layer.hidden) {
-      const bounds = layerBounds(ctx, layer);
-      const scale = layer.scale || 1;
-      ctx.save();
-      ctx.translate(layer.x, layer.y);
-      ctx.rotate(((layer.rotation || 0) * Math.PI) / 180);
-      ctx.scale(scale, scale);
-      ctx.strokeStyle = '#FF4D1F';
-      ctx.lineWidth = 1.6 / scale;
-      ctx.setLineDash([6 / scale, 4 / scale]);
-      ctx.strokeRect(-bounds.w / 2 - 4, -bounds.h / 2 - 4, bounds.w + 8, bounds.h + 8);
-      ctx.restore();
-    }
+    if (layer && !layer.hidden) paintSelection(ctx, layer);
   }
 }
 
@@ -267,6 +318,25 @@ function PropsPanel({
             <option value="multiply">multiply · remove branco</option>
             <option value="screen">screen</option>
           </select>
+
+          <div className="flip-row">
+            <button
+              type="button"
+              className={`flip-btn ${layer.flipX ? 'is-active' : ''}`}
+              onClick={() => { onCommit(); onUpdate({ flipX: !layer.flipX }); }}
+              aria-pressed={!!layer.flipX}
+            >
+              ⇋ horizontal
+            </button>
+            <button
+              type="button"
+              className={`flip-btn ${layer.flipY ? 'is-active' : ''}`}
+              onClick={() => { onCommit(); onUpdate({ flipY: !layer.flipY }); }}
+              aria-pressed={!!layer.flipY}
+            >
+              ⇅ vertical
+            </button>
+          </div>
 
           <label className="prop-label" htmlFor="bg-remove-tolerance">remover fundo</label>
           <div className="bg-remove-row">
@@ -495,32 +565,94 @@ export default function Editor() {
     return null;
   };
 
+  const handleAt = (point, layer) => {
+    const ctx = ctxRef.current;
+    if (!ctx || !layer) return null;
+    const { corners, rotate } = getLayerHandles(ctx, layer);
+    if (Math.hypot(point.x - rotate.x, point.y - rotate.y) <= HANDLE_HIT) return { mode: 'rotate' };
+    for (const [name, corner] of Object.entries(corners)) {
+      if (Math.hypot(point.x - corner.x, point.y - corner.y) <= HANDLE_HIT) {
+        return { mode: 'resize', corner: name };
+      }
+    }
+    return null;
+  };
+
   const handlePointerDown = (event) => {
     const point = toCanvas(event);
+    const selected = stateRef.current.layers.find((layer) => layer.id === selectedIdRef.current && !layer.hidden);
+    const handle = selected ? handleAt(point, selected) : null;
+
+    if (selected && handle) {
+      dragRef.current = {
+        mode: handle.mode,
+        id: selected.id,
+        moved: false,
+        snap: snapshot(),
+        startScale: selected.scale || 1,
+        startDistance: Math.max(12, Math.hypot(point.x - selected.x, point.y - selected.y)),
+        startAngle: Math.atan2(point.y - selected.y, point.x - selected.x),
+        startRotation: selected.rotation || 0,
+      };
+      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* ponteiro sintético */ }
+      return;
+    }
+
     const hit = hitTest(point.x, point.y);
     setSelectedId(hit ? hit.id : null);
     if (hit) {
       dragRef.current = {
+        mode: 'move',
         id: hit.id,
         dx: point.x - hit.x,
         dy: point.y - hit.y,
         moved: false,
         snap: snapshot(),
       };
-      event.currentTarget.setPointerCapture(event.pointerId);
+      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* ponteiro sintético */ }
     }
   };
 
   const handlePointerMove = (event) => {
     const drag = dragRef.current;
-    if (!drag) return;
     const point = toCanvas(event);
+
+    if (!drag) {
+      const selected = stateRef.current.layers.find((layer) => layer.id === selectedIdRef.current && !layer.hidden);
+      const handle = selected ? handleAt(point, selected) : null;
+      event.currentTarget.style.cursor = handle
+        ? (handle.mode === 'rotate' ? 'crosshair' : 'nwse-resize')
+        : (hitTest(point.x, point.y) ? 'grab' : 'default');
+      return;
+    }
+
+    const layer = stateRef.current.layers.find((item) => item.id === drag.id);
+    if (!layer) return;
     drag.moved = true;
-    setLayers((prev) => prev.map((layer) => (
-      layer.id === drag.id
-        ? { ...layer, x: clamp(point.x - drag.dx, 0, W), y: clamp(point.y - drag.dy, 0, H) }
-        : layer
-    )));
+
+    if (drag.mode === 'move') {
+      setLayers((prev) => prev.map((item) => (
+        item.id === drag.id
+          ? { ...item, x: clamp(point.x - drag.dx, 0, W), y: clamp(point.y - drag.dy, 0, H) }
+          : item
+      )));
+      return;
+    }
+
+    if (drag.mode === 'resize') {
+      const distance = Math.hypot(point.x - layer.x, point.y - layer.y);
+      const scale = clamp(drag.startScale * (distance / drag.startDistance), 0.15, 6);
+      setLayers((prev) => prev.map((item) => (item.id === drag.id ? { ...item, scale } : item)));
+      return;
+    }
+
+    if (drag.mode === 'rotate') {
+      const angle = Math.atan2(point.y - layer.y, point.x - layer.x);
+      let degrees = drag.startRotation + ((angle - drag.startAngle) * 180) / Math.PI;
+      degrees = ((degrees + 180) % 360 + 360) % 360 - 180;
+      if (event.shiftKey) degrees = Math.round(degrees / 15) * 15;
+      setLayers((prev) => prev.map((item) => (item.id === drag.id ? { ...item, rotation: degrees } : item)));
+    }
   };
 
   const handlePointerUp = () => {
@@ -568,6 +700,7 @@ export default function Editor() {
           id: uid(), type: 'image', src,
           w: img.width * fit, h: img.height * fit,
           x: W / 2, y: H / 2, scale: 1, rotation: 0, opacity: 1,
+          flipX: false, flipY: false,
         };
         commit();
         setLayers((prev) => [...prev, layer]);
@@ -589,6 +722,7 @@ export default function Editor() {
         id: uid(), type: 'image', src,
         w: img.width * fit, h: img.height * fit,
         x: W / 2, y: H * 0.42, scale: 1, rotation: 0, opacity: 1, blend,
+        flipX: false, flipY: false,
       };
       commit();
       setLayers((prev) => [...prev, layer]);
@@ -755,6 +889,85 @@ export default function Editor() {
     return offscreen.toDataURL('image/jpeg', 0.85);
   }, []);
 
+  const exportProductionSvg = useCallback(async () => {
+    const { bg: currentBg, layers: currentLayers } = stateRef.current;
+    const escape = (value) => String(value).replace(/[<>&"']/g, (char) => (
+      { '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[char]
+    ));
+
+    const toDataUrl = async (src) => {
+      if (src.startsWith('data:')) return src;
+      const cached = imagesRef.current.get(src);
+      if (cached?.src?.startsWith('data:')) return cached.src;
+      try {
+        const response = await fetch(src);
+        if (!response.ok) return src;
+        const blob = await response.blob();
+        return await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.readAsDataURL(blob);
+        });
+      } catch {
+        return src;
+      }
+    };
+
+    let defs = '';
+    let background = '';
+    if (currentBg.type === 'solid') {
+      background = `<rect width="${W}" height="${H}" fill="${currentBg.color}"/>`;
+    } else {
+      const rad = ((currentBg.angle || 0) * Math.PI) / 180;
+      const cx = W / 2;
+      const cy = H / 2;
+      const len = Math.abs(W * Math.cos(rad)) + Math.abs(H * Math.sin(rad));
+      const x1 = cx - (Math.cos(rad) * len) / 2;
+      const y1 = cy - (Math.sin(rad) * len) / 2;
+      const x2 = cx + (Math.cos(rad) * len) / 2;
+      const y2 = cy + (Math.sin(rad) * len) / 2;
+      defs = `<linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"><stop offset="0" stop-color="${currentBg.colors[0]}"/><stop offset="1" stop-color="${currentBg.colors[1]}"/></linearGradient>`;
+      background = `<rect width="${W}" height="${H}" fill="url(#bg)"/>`;
+    }
+
+    const elements = [];
+    for (const layer of currentLayers) {
+      if (layer.hidden) continue;
+      const opacity = layer.opacity ?? 1;
+      const flipX = layer.type === 'image' && layer.flipX ? -1 : 1;
+      const flipY = layer.type === 'image' && layer.flipY ? -1 : 1;
+      const transform = `translate(${layer.x} ${layer.y}) rotate(${layer.rotation || 0}) scale(${(layer.scale || 1) * flipX} ${(layer.scale || 1) * flipY})`;
+      const blend = layer.blend === 'multiply' ? ' style="mix-blend-mode:multiply"'
+        : layer.blend === 'screen' ? ' style="mix-blend-mode:screen"' : '';
+
+      if (layer.type === 'image') {
+        const href = await toDataUrl(layer.src);
+        elements.push(`<image xlink:href="${escape(href)}" x="${-layer.w / 2}" y="${-layer.h / 2}" width="${layer.w}" height="${layer.h}" transform="${transform}" opacity="${opacity}"${blend}/>`);
+      } else if (layer.type === 'text') {
+        const lines = layer.text.split('\n');
+        const lineHeight = layer.size * 1.18;
+        const startY = -((lines.length - 1) * lineHeight) / 2;
+        const tspans = lines.map((line, index) => (
+          `<tspan x="0" y="${(startY + index * lineHeight + layer.size * 0.35).toFixed(2)}">${escape(line)}</tspan>`
+        )).join('');
+        elements.push(`<g transform="${transform}" opacity="${opacity}"${blend}><text text-anchor="middle" font-family="${escape(layer.font)}, sans-serif" font-size="${layer.size}" font-weight="${layer.weight || 400}" fill="${layer.color}">${tspans}</text></g>`);
+      } else if (layer.type === 'sticker') {
+        elements.push(`<text transform="${transform}" opacity="${opacity}" text-anchor="middle" dominant-baseline="central" font-family="Segoe UI Emoji, Apple Color Emoji, sans-serif" font-size="${layer.size}">${escape(layer.emoji)}</text>`);
+      }
+    }
+
+    const widthMm = model.widthMm || 77;
+    const heightMm = model.heightMm || 160;
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${widthMm}mm" height="${heightMm}mm" viewBox="0 0 ${W} ${H}">
+  <title>Cápsula · ${escape(model.name)} · arquivo de produção</title>
+  <desc>Arquivo vetorial para CorelDRAW. Modelo ${escape(model.name)} (${widthMm} x ${heightMm} mm). Texto editável, imagens embutidas.</desc>
+  <defs>${defs}</defs>
+  ${background}
+  ${elements.join('\n  ')}
+</svg>`;
+  }, [model]);
+
   const handleDownload = () => {
     const link = document.createElement('a');
     link.href = exportDesign();
@@ -762,20 +975,33 @@ export default function Editor() {
     link.click();
   };
 
+  const handleDownloadProduction = async () => {
+    const svg = await exportProductionSvg();
+    const blob = new Blob([svg], { type: 'image/svg+xml' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `capsula-${model.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-corel.svg`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   const handleAddToCart = async () => {
     setSaveError('');
     setSaving(true);
     try {
       const dataUrl = exportDesign();
+      const productionSvg = await exportProductionSvg();
       const response = await fetch('/api/designs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dataUrl }),
+        body: JSON.stringify({ dataUrl, productionSvg }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || 'Não foi possível salvar o design.');
       addItem({
         design: data.url,
+        production: data.productionUrl,
         finishId: finish.id,
         finishName: finish.name,
         modelName: model.name,
@@ -1137,6 +1363,7 @@ export default function Editor() {
                 <option value="40">média</option>
                 <option value="80">grossa</option>
               </select>
+              <button className="btn btn-ghost btn-sm" type="button" onClick={handleDownloadProduction}>arquivo corel</button>
               <button className="btn btn-ghost btn-sm" type="button" onClick={handleDownload}>baixar prévia</button>
             </div>
           </div>

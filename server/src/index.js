@@ -72,9 +72,9 @@ app.get('/api/catalog', (_req, res) => {
   res.json({ finishes: FINISHES, models: PHONE_MODELS, freeShipping: FREE_SHIPPING, shipping: SHIPPING });
 });
 
-/** Recebe a prévia do editor em base64, salva como arquivo e devolve a URL. */
+/** Recebe a prévia do editor (e opcionalmente o SVG de produção) e devolve as URLs. */
 app.post('/api/designs', (req, res) => {
-  const { dataUrl } = req.body ?? {};
+  const { dataUrl, productionSvg } = req.body ?? {};
   const match = typeof dataUrl === 'string'
     ? /^data:image\/(jpeg|png);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl)
     : null;
@@ -88,11 +88,31 @@ app.post('/api/designs', (req, res) => {
     return res.status(413).json({ error: 'Imagem maior que 8 MB.' });
   }
 
+  let production = null;
+  if (productionSvg != null) {
+    const validSvg = typeof productionSvg === 'string'
+      && /^\s*(<\?xml[^>]*\?>\s*)?<svg[\s>]/i.test(productionSvg);
+    if (!validSvg) {
+      return res.status(400).json({ error: 'Arquivo de produção inválido.' });
+    }
+    if (Buffer.byteLength(productionSvg, 'utf8') > 6 * 1024 * 1024) {
+      return res.status(413).json({ error: 'Arquivo de produção maior que 6 MB.' });
+    }
+    production = productionSvg;
+  }
+
   const ext = match[1] === 'png' ? 'png' : 'jpg';
   const name = `design-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
   fs.writeFileSync(path.join(UPLOADS_DIR, name), buffer);
 
-  return res.status(201).json({ url: `/uploads/${name}` });
+  let productionUrl = null;
+  if (production) {
+    const productionName = `${path.basename(name, path.extname(name))}-producao.svg`;
+    fs.writeFileSync(path.join(UPLOADS_DIR, productionName), production);
+    productionUrl = `/uploads/${productionName}`;
+  }
+
+  return res.status(201).json({ url: `/uploads/${name}`, productionUrl });
 });
 
 /** Informa qual provedor de logo está ativo (IA real ou demo). */
@@ -141,6 +161,9 @@ app.post('/api/orders', (req, res) => {
       finishName: finish.name,
       modelName: String(item.modelName).slice(0, 80),
       designUrl: String(item.design).slice(0, 300),
+      productionUrl: String(item.production || '').startsWith('/uploads/')
+        ? String(item.production).slice(0, 300)
+        : '',
       unitPriceCents: Math.round(finish.price * 100),
       qty: Math.max(1, Math.min(20, Number(item.qty) || 1)),
     };
@@ -186,6 +209,12 @@ app.post('/api/orders', (req, res) => {
     previews.forEach((item) => lines.push(`${item.finishName} · ${item.modelName}: ${origin}${item.designUrl}`));
   }
 
+  const productionFiles = normalized.filter((item) => item.productionUrl);
+  if (productionFiles.length) {
+    lines.push('', 'Arquivos para Corel (SVG):');
+    productionFiles.forEach((item) => lines.push(`${item.finishName} · ${item.modelName}: ${origin}${item.productionUrl}`));
+  }
+
   lines.push('', 'Pedido enviado pelo site Cápsula.');
 
   const whatsappUrl = `https://wa.me/${currentWhatsapp()}?text=${encodeURIComponent(lines.join('\n'))}`;
@@ -204,7 +233,6 @@ app.post('/api/orders', (req, res) => {
     whatsappUrl,
     items: normalized,
   });
-
   return res.status(201).json({
     orderCode: code,
     orderId: created.id,

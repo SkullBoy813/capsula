@@ -59,6 +59,7 @@ export default function CheckoutModal() {
             finishId: item.finishId,
             modelName: item.modelName,
             design: item.design,
+            production: item.production,
             qty: item.qty,
           })),
         }),

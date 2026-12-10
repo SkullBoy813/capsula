@@ -52,6 +52,7 @@ test('admin, sessão, pedido, status e configurações', () => {
           finishName: 'Crystal',
           modelName: 'iPhone 16',
           designUrl: '/uploads/design-1.jpg',
+          productionUrl: '/uploads/design-1-producao.svg',
           unitPriceCents: 5990,
           qty: 1,
         },
@@ -63,6 +64,7 @@ test('admin, sessão, pedido, status e configurações', () => {
     assert.equal(loaded.total, 74.8);
     assert.equal(loaded.items.length, 1);
     assert.equal(loaded.items[0].total, 59.9);
+    assert.equal(loaded.items[0].production, '/uploads/design-1-producao.svg');
     assert.equal(loaded.status, 'novo');
 
     assert.equal(listOrders(db, { q: 'Ana' }).total, 1);

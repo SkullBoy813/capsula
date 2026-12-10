@@ -64,6 +64,7 @@ function migrate(db) {
       finish_name TEXT NOT NULL,
       model_name TEXT NOT NULL,
       design_url TEXT NOT NULL,
+      production_url TEXT NOT NULL DEFAULT '',
       unit_price_cents INTEGER NOT NULL,
       qty INTEGER NOT NULL,
       line_total_cents INTEGER NOT NULL
@@ -78,6 +79,12 @@ function migrate(db) {
       value TEXT NOT NULL
     );
   `);
+
+  // Migração para bancos criados antes do arquivo de produção.
+  const itemColumns = db.prepare('PRAGMA table_info(order_items)').all().map((column) => column.name);
+  if (!itemColumns.includes('production_url')) {
+    db.exec("ALTER TABLE order_items ADD COLUMN production_url TEXT NOT NULL DEFAULT ''");
+  }
 }
 
 /* ---------- senhas e sessão ---------- */
@@ -171,9 +178,9 @@ export function createOrder(db, order) {
 
   const insertItem = db.prepare(`
     INSERT INTO order_items (
-      order_id, finish_id, finish_name, model_name, design_url,
+      order_id, finish_id, finish_name, model_name, design_url, production_url,
       unit_price_cents, qty, line_total_cents
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const transaction = db.transaction((data) => {
@@ -203,6 +210,7 @@ export function createOrder(db, order) {
         item.finishName,
         item.modelName,
         item.designUrl,
+        item.productionUrl || '',
         item.unitPriceCents,
         item.qty,
         item.unitPriceCents * item.qty,
@@ -240,6 +248,7 @@ export function serializeOrder(row, items = []) {
       finishName: item.finish_name,
       modelName: item.model_name,
       design: item.design_url,
+      production: item.production_url,
       price: item.unit_price_cents / 100,
       qty: item.qty,
       total: item.line_total_cents / 100,

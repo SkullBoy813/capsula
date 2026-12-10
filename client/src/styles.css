@@ -1905,3 +1905,18 @@ input[type='range'] { width: 100%; accent-color: var(--orange); }
 .bg-remove-row input[type='range'] { flex: 1; }
 .bg-remove-row .link-btn { text-transform: none; letter-spacing: 0; font-size: 0.66rem; }
 .bg-remove-tol { font-size: 0.66rem; font-weight: 700; min-width: 22px; text-align: right; }
+
+/* ---------- flip da camada de imagem ---------- */
+
+.flip-row { display: flex; gap: 6px; margin: 8px 0 2px; }
+.flip-btn {
+  flex: 1;
+  border: 1.5px solid var(--line);
+  background: transparent;
+  border-radius: 9px;
+  padding: 6px 8px;
+  font-size: 0.66rem;
+  font-weight: 600;
+}
+.flip-btn:hover { border-color: var(--ink); }
+.flip-btn.is-active { background: var(--ink); color: var(--paper); border-color: var(--ink); }
