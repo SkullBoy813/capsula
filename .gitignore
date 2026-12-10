@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+*.log
+server/uploads/*
+!server/uploads/.gitkeep
+server/data/orders/*
+!server/data/orders/.gitkeep
+server/data/*.db
+server/data/*.db-wal
+server/data/*.db-shm
